@@ -1,0 +1,13 @@
+{
+  "type": "code",
+  "modid": "trapdoorladderstests",
+  "name": "Trapdoor Ladders integration tests",
+  "description": "Test harness, not for distribution. Builds ladder shafts with every trapdoor, climbs them with bots, writes a report and stops the server.",
+  "version": "1.0.0",
+  "side": "Server",
+  "dependencies": {
+    "game": "",
+    "survival": "",
+    "trapdoorladders": ""
+  }
+}

@@ -1,60 +1,17 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <ItemGroup>
-    <!-- Exclude reference source files - they're for documentation only -->
-    <Compile Remove="references/**/*.cs" />
-  </ItemGroup>
-
-  <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
-    <LangVersion>latest</LangVersion>
-    <Nullable>enable</Nullable>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
-    <OutputPath>bin/$(Configuration)/</OutputPath>
-    <!-- Default VS install path if VINTAGE_STORY env var not set -->
-    <VintageStoryPath Condition="'$(VINTAGE_STORY)' == ''">$(APPDATA)\Vintagestory</VintageStoryPath>
-    <VintageStoryPath Condition="'$(VINTAGE_STORY)' != ''">$(VINTAGE_STORY)</VintageStoryPath>
-  </PropertyGroup>
+  <!-- Shared build settings and game references live in Directory.Build.props. -->
 
   <ItemGroup>
-    <Reference Include="VintagestoryAPI">
-      <HintPath>$(VintageStoryPath)\VintagestoryAPI.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
-    <Reference Include="VintagestoryLib">
-      <HintPath>$(VintageStoryPath)\VintagestoryLib.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
-    <Reference Include="VSSurvivalMod">
-      <HintPath>$(VintageStoryPath)\Mods\VSSurvivalMod.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
-    <Reference Include="VSEssentials">
-      <HintPath>$(VintageStoryPath)\Mods\VSEssentials.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
-    <Reference Include="0Harmony">
-      <HintPath>$(VintageStoryPath)\Lib\0Harmony.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
+    <!-- Reference sources are for documentation only; tests are their own project. -->
+    <Compile Remove="references/**;tests/**" />
+    <None Remove="references/**;tests/**" />
   </ItemGroup>
 
   <ItemGroup>
-    <None Include="modinfo.json">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
-    <None Include="modicon.png" Condition="Exists('modicon.png')">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
-    <None Include="assets/**/*">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Link>assets/%(RecursiveDir)%(Filename)%(Extension)</Link>
-    </None>
+    <None Include="modinfo.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="modicon.png" CopyToOutputDirectory="PreserveNewest" Condition="Exists('modicon.png')" />
+    <None Include="assets/**/*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
-
-  <Target Name="PostBuild" AfterTargets="PostBuildEvent">
-    <Exec Command="xcopy /E /I /Y &quot;$(ProjectDir)assets&quot; &quot;$(OutDir)assets&quot;" Condition="Exists('$(ProjectDir)assets')" />
-  </Target>
 
 </Project>

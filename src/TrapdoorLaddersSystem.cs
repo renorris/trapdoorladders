@@ -1,172 +1,61 @@
-using System;
 using HarmonyLib;
 using Vintagestory.API.Common;
-using Vintagestory.API.Common.Entities;
 using Vintagestory.API.MathTools;
 using Vintagestory.GameContent;
 
-namespace TrapdoorLadders
+namespace TrapdoorLadders;
+
+/// <summary>
+/// Makes open trapdoors climbable when a ladder is directly above or below them.
+/// </summary>
+public class TrapdoorLaddersSystem : ModSystem
 {
-    public class TrapdoorLaddersSystem : ModSystem
+    public const string HarmonyId = "trapdoorladders";
+
+    private Harmony? harmony;
+
+    public override void Start(ICoreAPI api)
     {
-        private Harmony? harmony;
-        public static ICoreAPI? Api { get; private set; }
+        // In singleplayer the client and server share one process, so patch only once.
+        if (Harmony.HasAnyPatches(HarmonyId)) return;
 
-        public override void Start(ICoreAPI api)
-        {
-            base.Start(api);
-            Api = api;
-            
-            harmony = new Harmony("com.trapdoorladders.patches");
-            harmony.PatchAll();
-            
-            api.Logger.Notification("Trapdoor Ladders: Harmony patches applied for climbable trapdoors.");
-        }
-
-        public override void Dispose()
-        {
-            harmony?.UnpatchAll("com.trapdoorladders.patches");
-            Api = null;
-            base.Dispose();
-        }
+        harmony = new Harmony(HarmonyId);
+        harmony.PatchAll(typeof(TrapdoorLaddersSystem).Assembly);
+        api.Logger.Notification("[trapdoorladders] Open trapdoors next to ladders are now climbable.");
     }
 
-    /// <summary>
-    /// Helper class to check if a block at a position is an open trapdoor adjacent to a ladder
-    /// </summary>
-    public static class TrapdoorClimbHelper
+    public override void Dispose()
     {
-        /// <summary>
-        /// Checks if a block is a ladder (not a trapdoor, not just any climbable block).
-        /// This prevents recursion and ensures only trapdoors directly next to ladders are climbable.
-        /// </summary>
-        private static bool IsLadderBlock(Block? block)
-        {
-            if (block == null) return false;
-            
-            string? code = block.Code?.Path;
-            if (string.IsNullOrEmpty(code)) return false;
-            
-            // Exclude trapdoors to prevent recursion
-            if (code.Contains("trapdoor")) return false;
-            
-            // Check if it's a ladder (wood ladder, rope ladder, etc.)
-            return code.Contains("ladder") && block.Climbable;
-        }
+        harmony?.UnpatchAll(HarmonyId);
+        harmony = null;
+    }
+}
 
-        /// <summary>
-        /// Checks if a block is an open trapdoor that is directly adjacent to a ladder.
-        /// Only returns true for trapdoors with a ladder directly above or below.
-        /// No chaining - trapdoor next to trapdoor doesn't count.
-        /// </summary>
-        public static bool IsOpenTrapdoorWithLadder(IWorldAccessor? world, Block? block, BlockPos? pos)
-        {
-            if (world == null || block == null || pos == null) return false;
-            
-            try
-            {
-                string? code = block.Code?.Path;
-                if (string.IsNullOrEmpty(code) || !code.Contains("trapdoor"))
-                {
-                    return false;
-                }
+/// <summary>
+/// Reports an open trapdoor as climbable when it sits directly above or below a ladder.
+/// Vanilla climbing physics then treats it exactly like a ladder.
+/// </summary>
+[HarmonyPatch(typeof(Block), nameof(Block.IsClimbable))]
+internal static class BlockIsClimbablePatch
+{
+    private static void Postfix(Block __instance, BlockPos pos, ICoreAPI ___api, ref bool __result)
+    {
+        if (__result || pos == null || !IsOpenTrapdoor(__instance, pos)) return;
 
-                var blockAccessor = world.BlockAccessor;
-                if (blockAccessor == null) return false;
-                
-                var blockEntity = blockAccessor.GetBlockEntity(pos);
-                if (blockEntity == null) return false;
-
-                var bebTrapDoor = blockEntity.GetBehavior<BEBehaviorTrapDoor>();
-                if (bebTrapDoor == null || !bebTrapDoor.Opened) return false;
-
-                // Check for LADDER (not just any climbable) above or below
-                var posAbove = pos.UpCopy();
-                var blockAbove = blockAccessor.GetBlock(posAbove);
-                if (IsLadderBlock(blockAbove)) return true;
-
-                var posBelow = pos.DownCopy();
-                var blockBelow = blockAccessor.GetBlock(posBelow);
-                if (IsLadderBlock(blockBelow)) return true;
-
-                return false;
-            }
-            catch
-            {
-                return false;
-            }
-        }
+        var blocks = ___api.World.BlockAccessor;
+        __result = IsLadder(blocks.GetBlock(pos.UpCopy())) || IsLadder(blocks.GetBlock(pos.DownCopy()));
     }
 
-    /// <summary>
-    /// Harmony patch to make trapdoors report as climbable when open and adjacent to a ladder
-    /// </summary>
-    [HarmonyPatch(typeof(Block), nameof(Block.IsClimbable))]
-    public static class Block_IsClimbable_Patch
+    private static bool IsOpenTrapdoor(Block block, BlockPos pos) => block switch
     {
-        public static void Postfix(Block __instance, BlockPos pos, ref bool __result)
-        {
-            if (__result) return;
+        // Legacy trapdoors keep their state in the block code: trapdoor-{closed|opened}-...
+        BlockTrapdoor => block.Variant["state"] == "opened",
+        // Current trapdoors (wood, metal) keep it in the block entity.
+        _ when block.HasBehavior<BlockBehaviorTrapDoor>() => block.GetBEBehavior<BEBehaviorTrapDoor>(pos)?.Opened == true,
+        _ => false,
+    };
 
-            try
-            {
-                var world = TrapdoorLaddersSystem.Api?.World;
-                if (world == null) return;
-
-                if (TrapdoorClimbHelper.IsOpenTrapdoorWithLadder(world, __instance, pos))
-                {
-                    __result = true;
-                }
-            }
-            catch
-            {
-                // Silently ignore exceptions to prevent game crashes
-            }
-        }
-    }
-
-    /// <summary>
-    /// Harmony patch to apply climbing motion when inside an open trapdoor
-    /// </summary>
-    [HarmonyPatch(typeof(Block), nameof(Block.OnEntityInside))]
-    public static class Block_OnEntityInside_Patch
-    {
-        public static void Postfix(Block __instance, IWorldAccessor world, Entity entity, BlockPos pos)
-        {
-            try
-            {
-                if (entity?.Properties?.CanClimb != true) return;
-                if (entity is not EntityAgent agent) return;
-
-                if (!TrapdoorClimbHelper.IsOpenTrapdoorWithLadder(world, __instance, pos)) return;
-
-                bool wantsToClimb = agent.Controls.Forward || agent.Controls.Backward || 
-                                    agent.Controls.Jump || agent.Controls.Up;
-                bool wantsToDescend = agent.Controls.Sneak;
-
-                if (wantsToDescend)
-                {
-                    if (agent.Pos.Motion.Y < 0)
-                    {
-                        agent.Pos.Motion.Y = 0;
-                    }
-                }
-                else if (wantsToClimb)
-                {
-                    agent.Pos.Motion.Y = 0.04;
-                }
-                else
-                {
-                    if (agent.Pos.Motion.Y < 0)
-                    {
-                        agent.Pos.Motion.Y = 0;
-                    }
-                }
-            }
-            catch
-            {
-                // Silently ignore exceptions to prevent game crashes
-            }
-        }
-    }
+    // Reads the block type's own Climbable flag rather than calling IsClimbable, so a trapdoor
+    // made climbable by this patch never counts as a ladder for its neighbours: no chaining, no recursion.
+    private static bool IsLadder(Block block) => block.Climbable;
 }
